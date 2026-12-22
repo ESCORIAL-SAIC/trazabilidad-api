@@ -8,6 +8,8 @@ import * as estadoRepo from '../repositories/estado.repo';
 import * as etiquetaRepo from '../repositories/etiqueta.repo';
 import * as writeRepo from '../repositories/controlWrite.repo';
 import * as mirrorRepo from '../repositories/controlMirror.repo';
+import * as secomRepo from '../repositories/secom.repo';
+import * as plantas from '../config/plantas';
 import { env } from '../config/env';
 
 jest.mock('../db/guid');
@@ -15,6 +17,8 @@ jest.mock('../repositories/estado.repo');
 jest.mock('../repositories/etiqueta.repo');
 jest.mock('../repositories/controlWrite.repo');
 jest.mock('../repositories/controlMirror.repo');
+jest.mock('../repositories/secom.repo');
+jest.mock('../config/plantas');
 jest.mock('../config/env', () => ({
   env: {
     mirrorEnabled: false,
@@ -28,6 +32,8 @@ const mEstado = estadoRepo as jest.Mocked<typeof estadoRepo>;
 const mEtiqueta = etiquetaRepo as jest.Mocked<typeof etiquetaRepo>;
 const mWrite = writeRepo as jest.Mocked<typeof writeRepo>;
 const mMirror = mirrorRepo as jest.Mocked<typeof mirrorRepo>;
+const mSecom = secomRepo as jest.Mocked<typeof secomRepo>;
+const mPlantas = plantas as jest.Mocked<typeof plantas>;
 
 const emp = { id: 'e1', nombre: 'Op1' };
 const emp2 = { id: 'e2', nombre: 'Op2' };
@@ -35,6 +41,7 @@ const emp2 = { id: 'e2', nombre: 'Op2' };
 beforeEach(() => {
   mGuid.nuevoGuid.mockResolvedValue('NEW-GUID');
   mEstado.estadoPorEtiqueta.mockResolvedValue([]); // sin duplicados por defecto
+  mPlantas.getPlantaConfig.mockReturnValue({ secomEnabled: false } as never);
   env.mirrorEnabled = false;
   env.mirrorWriteMode = 'strict';
   env.liberacion.cocinaEnabled = true;
@@ -305,5 +312,104 @@ describe('liberación en Control Final', () => {
     expect(res.liberado).toBe(true);
     expect(mEtiqueta.validarFrontal).not.toHaveBeenCalled();
     expect(mWrite.liberarCocina).not.toHaveBeenCalled();
+  });
+});
+
+describe('ensayo SECOM en Control Final', () => {
+  const okEn = (nombre: string) =>
+    registrarOk({
+      etiqueta: 3035811,
+      tipoProducto: 'TERMOTANQUE',
+      productoId: 'prod',
+      puesto: { id: 't2', nombre, c: 2 },
+      controlador: emp,
+      secundario: emp2,
+    });
+
+  beforeEach(() => {
+    mPlantas.getPlantaConfig.mockReturnValue({ secomEnabled: true } as never);
+    mSecom.productoElectrico.mockResolvedValue({ gs1: '779' });
+    mSecom.estadoSecom.mockResolvedValue('APROBADO');
+  });
+
+  test('aprobado -> registra', async () => {
+    expect((await okEn('Control Final')).liberado).toBe(true);
+    expect(mSecom.estadoSecom).toHaveBeenCalledWith('779', 3035811);
+  });
+
+  test.each([
+    ['SIN_ENSAYO', /sin ensayo SECOM/],
+    ['FALLIDO', /SECOM fallido/],
+  ] as const)('%s -> bloquea sin insertar', async (estado, mensaje) => {
+    mSecom.estadoSecom.mockResolvedValue(estado);
+    await expect(okEn('Control Final')).rejects.toThrow(mensaje);
+    expect(mWrite.insertControlPg).not.toHaveBeenCalled();
+  });
+
+  test('error de consulta -> bloquea sin insertar', async () => {
+    mSecom.estadoSecom.mockRejectedValue(new Error('SQL Server caído'));
+    await expect(okEn('Control Final')).rejects.toThrow('SQL Server caído');
+    expect(mWrite.insertControlPg).not.toHaveBeenCalled();
+  });
+
+  test('eléctrico sin GS1 -> bloquea sin consultar ensayos', async () => {
+    mSecom.productoElectrico.mockResolvedValue({ gs1: '' });
+    await expect(okEn('Control Final')).rejects.toThrow(/sin codigo GS1/);
+    expect(mSecom.estadoSecom).not.toHaveBeenCalled();
+  });
+
+  test('no eléctrico -> registra sin consultar ensayos', async () => {
+    mSecom.productoElectrico.mockResolvedValue(null);
+    await okEn('Control Final');
+    expect(mSecom.estadoSecom).not.toHaveBeenCalled();
+    expect(mWrite.insertControlPg).toHaveBeenCalledTimes(1);
+  });
+
+  test('planta sin SECOM u otro puesto -> no consulta', async () => {
+    await okEn('Control eléctrico');
+    mPlantas.getPlantaConfig.mockReturnValue({} as never);
+    await okEn('Control Final');
+    expect(mSecom.productoElectrico).not.toHaveBeenCalled();
+  });
+
+  describe('reparación', () => {
+    const repararEn = (puestoNombre: string) =>
+      registrarReparacion({
+        registroId: 'reg1',
+        etiqueta: 3035811,
+        tipoProducto: 'CALEFON',
+        puestoNombre,
+        reparador: emp,
+        nivel3: { id: 'n3a', nombre: 'Repara X' },
+      });
+
+    beforeEach(() => {
+      mEtiqueta.buscarEtiqueta.mockResolvedValue({ producto_id: 'prod' });
+    });
+
+    test('aprobado -> repara, con el producto de la etiqueta', async () => {
+      await repararEn('Control Final');
+      expect(mEtiqueta.buscarEtiqueta).toHaveBeenCalledWith(3035811, 'TERMOTANQUE');
+      expect(mSecom.productoElectrico).toHaveBeenCalledWith('prod');
+      expect(mWrite.updateReparacionPg).toHaveBeenCalledTimes(1);
+    });
+
+    test('fallido -> bloquea sin actualizar', async () => {
+      mSecom.estadoSecom.mockResolvedValue('FALLIDO');
+      await expect(repararEn('Control Final')).rejects.toThrow(/SECOM fallido/);
+      expect(mWrite.updateReparacionPg).not.toHaveBeenCalled();
+    });
+
+    test('etiqueta inexistente -> bloquea sin actualizar', async () => {
+      mEtiqueta.buscarEtiqueta.mockResolvedValue(null);
+      await expect(repararEn('Control Final')).rejects.toThrow(/no válida/);
+      expect(mWrite.updateReparacionPg).not.toHaveBeenCalled();
+    });
+
+    test('otro puesto -> no consulta SECOM', async () => {
+      await repararEn('Control eléctrico');
+      expect(mEtiqueta.buscarEtiqueta).not.toHaveBeenCalled();
+      expect(mWrite.updateReparacionPg).toHaveBeenCalledTimes(1);
+    });
   });
 });

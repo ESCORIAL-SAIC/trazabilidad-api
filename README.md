@@ -45,6 +45,10 @@ segun su configuracion). Si falta, se usa la planta `default`. El middleware fij
 la planta en el contexto del request (AsyncLocalStorage) y los pools de DB eligen
 la conexion correcta automaticamente, sin tocar los repositorios.
 
+`secomEnabled` (por planta, default `false`): en Control Final (OK y reparacion), los productos con
+conexion electrica exigen que su ultimo ensayo SECOM (`efl41_ensayos`, SQL Server)
+este aprobado. Usa la conexion `mssql` aunque `MIRROR_ENABLED=false`.
+
 `GET /plantas` devuelve la lista de plantas disponibles.
 
 ## Endpoints
