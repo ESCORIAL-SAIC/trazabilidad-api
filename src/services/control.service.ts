@@ -1,9 +1,12 @@
 import { env } from '../config/env';
+import { getPlantaConfig } from '../config/plantas';
+import { plantaActual } from '../context/plantaContext';
 import { nuevoGuid } from '../db/guid';
 import { BusinessError } from '../middleware/errors';
-import { PUESTO, requiereGraficaFrontal } from '../domain/puestos';
+import { normalizarTipo, PUESTO, requiereGraficaFrontal } from '../domain/puestos';
 import { estadoPorEtiqueta } from '../repositories/estado.repo';
-import { buscarBarral, validarFrontal } from '../repositories/etiqueta.repo';
+import { buscarBarral, buscarEtiqueta, validarFrontal } from '../repositories/etiqueta.repo';
+import { estadoSecom, productoElectrico } from '../repositories/secom.repo';
 import {
   insertControlPg,
   updateReparacionPg,
@@ -61,6 +64,35 @@ async function checkDuplicado(etiqueta: number, puestoId: string): Promise<void>
   if (dup) {
     throw new BusinessError(
       'La etiqueta seleccionada ya cuenta con registro en este puesto de control.',
+    );
+  }
+}
+
+/** SECOM se exige sólo en Control Final y en las plantas que lo tienen habilitado. */
+const exigeSecom = (puestoNombre: string): boolean =>
+  puestoNombre === PUESTO.CONTROL_FINAL &&
+  getPlantaConfig(plantaActual()).secomEnabled === true;
+
+/**
+ * Control Final de productos eléctricos: exige último ensayo SECOM aprobado.
+ * Si falla la consulta, el error se propaga y también bloquea.
+ */
+async function validarSecom(etiqueta: number, productoId: string): Promise<void> {
+  const { esProductoElectrico, gs1 } = await productoElectrico(productoId);
+  if (!esProductoElectrico) return;
+  if (!gs1) {
+    throw new BusinessError('Producto sin codigo GS1. No se puede verificar el ensayo SECOM.');
+  }
+  // La app extrae el mensaje por regex: no usar comillas dobles.
+  const estado = await estadoSecom(gs1, etiqueta);
+  if (estado === 'SIN_ENSAYO') {
+    throw new BusinessError(
+      'Producto sin ensayo SECOM. Realizar el ensayo antes del control final.',
+    );
+  }
+  if (estado === 'FALLIDO') {
+    throw new BusinessError(
+      'Ensayo SECOM fallido. Reensayar el producto antes del control final.',
     );
   }
 }
@@ -130,6 +162,10 @@ export async function registrarOk(
     }
   }
 
+  if (exigeSecom(input.puesto.nombre)) {
+    await validarSecom(input.etiqueta, input.productoId);
+  }
+
   await checkDuplicado(input.etiqueta, input.puesto.id);
 
   const id = await nuevoGuid();
@@ -196,6 +232,18 @@ export async function registrarFalla(
 export async function registrarReparacion(
   input: RegistrarReparacionInput,
 ): Promise<{ mensaje?: string }> {
+  // Reparar en Control Final cierra el control sin pasar por registrarOk.
+  if (exigeSecom(input.puestoNombre)) {
+    const et = await buscarEtiqueta(input.etiqueta, normalizarTipo(input.tipoProducto));
+    const productoId = et?.PRODUCTO_ID ?? (et?.producto_id as string | undefined);
+    if (!productoId) {
+      throw new BusinessError(
+        `Etiqueta N° ${input.etiqueta} no válida. No se puede verificar el ensayo SECOM.`,
+      );
+    }
+    await validarSecom(input.etiqueta, productoId);
+  }
+
   const datos: DatosReparacion = {
     id: input.registroId,
     reparador_empleado_id: input.reparador.id,
