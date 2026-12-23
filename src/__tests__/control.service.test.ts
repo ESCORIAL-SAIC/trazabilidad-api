@@ -328,7 +328,7 @@ describe('ensayo SECOM en Control Final', () => {
 
   beforeEach(() => {
     mPlantas.getPlantaConfig.mockReturnValue({ secomEnabled: true } as never);
-    mSecom.productoElectrico.mockResolvedValue({ gs1: '779' });
+    mSecom.productoElectrico.mockResolvedValue({ esProductoElectrico: true, gs1: '779' });
     mSecom.estadoSecom.mockResolvedValue('APROBADO');
   });
 
@@ -353,13 +353,13 @@ describe('ensayo SECOM en Control Final', () => {
   });
 
   test('eléctrico sin GS1 -> bloquea sin consultar ensayos', async () => {
-    mSecom.productoElectrico.mockResolvedValue({ gs1: '' });
+    mSecom.productoElectrico.mockResolvedValue({ esProductoElectrico: true, gs1: '' });
     await expect(okEn('Control Final')).rejects.toThrow(/sin codigo GS1/);
     expect(mSecom.estadoSecom).not.toHaveBeenCalled();
   });
 
   test('no eléctrico -> registra sin consultar ensayos', async () => {
-    mSecom.productoElectrico.mockResolvedValue(null);
+    mSecom.productoElectrico.mockResolvedValue({ esProductoElectrico: false, gs1: '' });
     await okEn('Control Final');
     expect(mSecom.estadoSecom).not.toHaveBeenCalled();
     expect(mWrite.insertControlPg).toHaveBeenCalledTimes(1);

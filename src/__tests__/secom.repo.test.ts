@@ -9,9 +9,9 @@ const mPg = postgres as jest.Mocked<typeof postgres>;
 const mSql = sqlserver as jest.Mocked<typeof sqlserver>;
 
 test.each([
-  [[], null],
-  [[{ producto_gs1: ' 7798013700000 ' }], { gs1: '7798013700000' }],
-  [[{ producto_gs1: null }], { gs1: '' }],
+  [[], { esProductoElectrico: false, gs1: '' }],
+  [[{ producto_gs1: ' 7798013700000 ' }], { esProductoElectrico: true, gs1: '7798013700000' }],
+  [[{ producto_gs1: null }], { esProductoElectrico: true, gs1: '' }],
 ])('productoElectrico: filas %j -> %j', async (rows, esperado) => {
   mPg.pgQuery.mockResolvedValue({ rows } as never);
   expect(await productoElectrico('prod')).toEqual(esperado);

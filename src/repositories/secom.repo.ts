@@ -8,10 +8,10 @@ import { mssqlQuery } from '../db/sqlserver';
 
 export type EstadoSecom = 'SIN_ENSAYO' | 'APROBADO' | 'FALLIDO';
 
-/** Producto con conexión eléctrica (SEGMENTO5) y su GS1. null si no es eléctrico. */
+/** Indica si el producto tiene conexión eléctrica (SEGMENTO5) y su GS1 ('' si no tiene). */
 export async function productoElectrico(
   productoId: string,
-): Promise<{ gs1: string } | null> {
+): Promise<{ esProductoElectrico: boolean; gs1: string }> {
   const r = await pgQuery<{ producto_gs1: string | null }>(
     `SELECT up.codigogs1 AS producto_gs1
        FROM producto p
@@ -21,7 +21,10 @@ export async function productoElectrico(
         AND p.id = $1`,
     [productoId],
   );
-  return r.rows.length > 0 ? { gs1: (r.rows[0].producto_gs1 ?? '').trim() } : null;
+  return {
+    esProductoElectrico: r.rows.length > 0,
+    gs1: (r.rows[0]?.producto_gs1 ?? '').trim(),
+  };
 }
 
 /** Estado según el ÚLTIMO ensayo de la unidad: un OK seguido de una falla es FALLIDO. */

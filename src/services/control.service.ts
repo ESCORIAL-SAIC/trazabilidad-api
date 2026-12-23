@@ -78,13 +78,13 @@ const exigeSecom = (puestoNombre: string): boolean =>
  * Si falla la consulta, el error se propaga y también bloquea.
  */
 async function validarSecom(etiqueta: number, productoId: string): Promise<void> {
-  const producto = await productoElectrico(productoId);
-  if (!producto) return;
-  if (!producto.gs1) {
+  const { esProductoElectrico, gs1 } = await productoElectrico(productoId);
+  if (!esProductoElectrico) return;
+  if (!gs1) {
     throw new BusinessError('Producto sin codigo GS1. No se puede verificar el ensayo SECOM.');
   }
   // La app extrae el mensaje por regex: no usar comillas dobles.
-  const estado = await estadoSecom(producto.gs1, etiqueta);
+  const estado = await estadoSecom(gs1, etiqueta);
   if (estado === 'SIN_ENSAYO') {
     throw new BusinessError(
       'Producto sin ensayo SECOM. Realizar el ensayo antes del control final.',
