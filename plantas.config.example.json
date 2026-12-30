@@ -3,6 +3,7 @@
   "plantas": {
     "25demayo": {
       "nombre": "25 de Mayo",
+      "secomEnabled": true,
       "pg": {
         "host": "postgres.planta-25demayo.interno",
         "port": 5432,
@@ -23,6 +24,7 @@
     },
     "suipacha": {
       "nombre": "Suipacha",
+      "secomEnabled": false,
       "pg": {
         "host": "postgres.planta-suipacha.interno",
         "port": 5432,

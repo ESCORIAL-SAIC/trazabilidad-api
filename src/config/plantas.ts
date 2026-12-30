@@ -5,6 +5,8 @@ import { env } from './env';
 /** Conexiones de una planta. */
 export interface PlantaConfig {
   nombre: string;
+  /** Exige ensayo SECOM aprobado en Control Final (productos eléctricos). Default false. */
+  secomEnabled?: boolean;
   pg: {
     host: string;
     port: number;
